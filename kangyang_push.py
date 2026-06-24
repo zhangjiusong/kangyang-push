@@ -120,7 +120,9 @@ def item_from_template(cat, tag, tpl):
 
 # ── 民政部抓取 ──────────────────────────────────
 
-KEYWORDS = ["养老", "老龄", "康养", "社区", "老年", "福利", "慈善", "救助", "社会组织", "未成年人"]
+KEYWORDS = ["养老", "老龄", "银发", "康养", "老年", "居家", "智慧养老", "养老服务", "银龄"]
+EXCLUDE   = ["高校", "大学", "招生", "考试", "录取", "招聘", "慈善", "社会组织",
+             "未成年人", "儿童", "救助", "婚姻", "殡葬", "区划"]
 
 def extract_links(html, base_url, src_tag):
     items = []
@@ -134,7 +136,7 @@ def extract_links(html, base_url, src_tag):
             continue
         if not any(k in t for k in KEYWORDS):
             continue
-        if any(k in t for k in ["高校", "大学", "招生", "考试", "录取", "任免", "奖惩"]):
+        if any(k in t for k in EXCLUDE):
             continue
         full = h if h.startswith("http") else urljoin(base_url, h)
         items.append({"title": t, "url": full, "src": src_tag})
@@ -158,6 +160,82 @@ def fetch_mca():
     log(f"  民政部: {len(all_items)} 条")
     return all_items[:15]
 
+
+def fetch_people_health():
+    """人民网健康·养老频道"""
+    items = []
+    html = fetch("http://health.people.com.cn/", 15)
+    if not html:
+        return items
+    soup = BeautifulSoup(html, "lxml")
+    kw = ["养老", "老龄", "康养", "银发", "智慧养老"]
+    for a in soup.find_all("a"):
+        t = a.get_text(strip=True)
+        h = a.get("href", "")
+        if not t or len(t) < 10 or len(t) > 80:
+            continue
+        if not any(k in t for k in kw):
+            continue
+        full = h if h.startswith("http") else urljoin("http://health.people.com.cn/", h)
+        items.append({"title": t, "url": full, "src": "人民网健康"})
+        if len(items) >= 10:
+            break
+    log(f"  人民网健康: {len(items)} 条")
+    return items
+
+
+def fetch_sichuan_mca():
+    """四川省民政厅 + 省政府网"""
+    items = []
+    urls = ["http://smzt.sc.gov.cn/", "http://www.sc.gov.cn/10462/10778/10876/"]
+    for url in urls:
+        html = fetch(url, 15)
+        if not html:
+            continue
+        soup = BeautifulSoup(html, "lxml")
+        kw = ["养老", "老龄", "康养", "银发", "福利"]
+        for a in soup.find_all("a"):
+            t = a.get_text(strip=True)
+            h = a.get("href", "")
+            if not t or len(t) < 10 or len(t) > 80:
+                continue
+            if not any(k in t for k in kw):
+                continue
+            full = h if h.startswith("http") else urljoin(url, h)
+            items.append({"title": t, "url": full, "src": "四川政务"})
+        if items:
+            break
+    log(f"  四川来源: {len(items)} 条")
+    return items
+
+
+def fetch_pzh_gov():
+    """攀枝花市政府网"""
+    items = []
+    urls = [
+        "http://www.panzhihua.gov.cn/zw/gzdt/zwyw/index.shtml",
+        "http://www.panzhihua.gov.cn/zw/gzdt/bmdt/index.shtml",
+    ]
+    kw = ["养老", "康养", "旅居", "老龄", "阳光", "候鸟"]
+    for url in urls:
+        html = fetch(url, 15)
+        if not html:
+            continue
+        soup = BeautifulSoup(html, "lxml")
+        for a in soup.find_all("a"):
+            t = a.get_text(strip=True)
+            h = a.get("href", "")
+            if not t or len(t) < 10 or len(t) > 80:
+                continue
+            if not any(k in t for k in kw):
+                continue
+            full = h if h.startswith("http") else urljoin(url, h)
+            items.append({"title": t, "url": full, "src": "攀枝花政府网"})
+        if items:
+            break
+    log(f"  攀枝花政府网: {len(items)} 条")
+    return items
+
 # ── 主逻辑 ──────────────────────────────────
 def collect():
     hist = load_hist()
@@ -165,19 +243,29 @@ def collect():
     result = []
     seen   = set()
 
-    # 1. 全国 — 民政部真实新闻
-    log("📡 [全国] 抓取民政部...")
+    # helper
+    def add_item(title, url, cat, src, summary=""):
+        nt = norm_title(title)
+        if not nt or nt in seen or nt in hist:
+            return False
+        seen.add(nt)
+        result.append({"title": title, "url": url, "cat": cat, "src": src, "summary": summary})
+        return True
+
+    # 1. 全国 — 民政部 + 人民网健康
+    log("📡 [全国] 抓取中...")
     mca_items = fetch_mca()
     for it in mca_items:
         if len([x for x in result if x["cat"] == "全国"]) >= 2:
             break
-        t  = it["title"].strip()
-        u  = it.get("url", "").strip()
-        nt = norm_title(t)
-        if not nt or nt in seen or nt in hist:
-            continue
-        seen.add(nt)
-        result.append({"title": t, "url": u, "cat": "全国", "src": it["src"], "summary": ""})
+        add_item(it["title"], it.get("url", ""), "全国", it["src"])
+
+    if len([x for x in result if x["cat"] == "全国"]) < 2:
+        log("  全国真实新闻不足，从人民网健康频道补充...")
+        for it in fetch_people_health():
+            if len([x for x in result if x["cat"] == "全国"]) >= 2:
+                break
+            add_item(it["title"], it.get("url", ""), "全国", it["src"])
 
     # 不够用原创补
     nat_count = len([x for x in result if x["cat"] == "全国"])
@@ -187,45 +275,51 @@ def collect():
         idxs = random.sample(range(len(NATION_TEMPLATES)), min(2 - nat_count, len(NATION_TEMPLATES)))
         for idx in idxs:
             tpl = NATION_TEMPLATES[idx]
-            nt  = norm_title(title_from_template(tpl))
-            if nt in seen or nt in hist:
-                continue
-            seen.add(nt)
-            result.append(item_from_template("全国", "【全国】", tpl))
+            add_item(f"【全国】{title_from_template(tpl)}", "", "全国", "原创", tpl)
 
-    # 2. 四川原创
-    log("📝 [四川] 生成原创内容...")
-    random.seed(TODAY + "_sc")
-    available = list(range(len(SICHUAN_TEMPLATES)))
-    random.shuffle(available)
-    added = 0
-    for idx in available:
-        if added >= 2:
+    # 2. 四川 — 先尝试真实新闻（四川民政厅）
+    log("📡 [四川] 抓取中...")
+    sc_count = 0
+    for it in fetch_sichuan_mca():
+        if sc_count >= 2:
             break
-        tpl = SICHUAN_TEMPLATES[idx]
-        nt  = norm_title(title_from_template(tpl))
-        if nt in seen or nt in hist:
-            continue
-        seen.add(nt)
-        result.append(item_from_template("四川", "【四川】", tpl))
-        added += 1
+        if add_item(it["title"], it.get("url", ""), "四川", it["src"]):
+            sc_count += 1
 
-    # 3. 攀枝花原创
-    log("📝 [攀枝花] 生成原创内容...")
-    random.seed(TODAY + "_pzh")
-    available = list(range(len(PANZHIHUA_TEMPLATES)))
-    random.shuffle(available)
-    added = 0
-    for idx in available:
-        if added >= 2:
+    # 不够用原创补
+    if sc_count < 2:
+        log(f"  四川真实新闻仅 {sc_count} 条，用原创补充...")
+        random.seed(TODAY + "_sc")
+        available = list(range(len(SICHUAN_TEMPLATES)))
+        random.shuffle(available)
+        for idx in available:
+            if sc_count >= 2:
+                break
+            tpl = SICHUAN_TEMPLATES[idx]
+            if add_item(f"【四川】{title_from_template(tpl)}", "", "四川", "原创", tpl):
+                sc_count += 1
+
+    # 3. 攀枝花 — 先尝试真实新闻（攀枝花政府网）
+    log("📡 [攀枝花] 抓取中...")
+    pzh_count = 0
+    for it in fetch_pzh_gov():
+        if pzh_count >= 2:
             break
-        tpl = PANZHIHUA_TEMPLATES[idx]
-        nt  = norm_title(title_from_template(tpl))
-        if nt in seen or nt in hist:
-            continue
-        seen.add(nt)
-        result.append(item_from_template("攀枝花", "", tpl))
-        added += 1
+        if add_item(it["title"], it.get("url", ""), "攀枝花", it["src"]):
+            pzh_count += 1
+
+    # 不够用原创补
+    if pzh_count < 2:
+        log(f"  攀枝花真实新闻仅 {pzh_count} 条，用原创补充...")
+        random.seed(TODAY + "_pzh")
+        available = list(range(len(PANZHIHUA_TEMPLATES)))
+        random.shuffle(available)
+        for idx in available:
+            if pzh_count >= 2:
+                break
+            tpl = PANZHIHUA_TEMPLATES[idx]
+            if add_item(title_from_template(tpl), "", "攀枝花", "原创", tpl):
+                pzh_count += 1
 
     return result
 
